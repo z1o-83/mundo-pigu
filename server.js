@@ -23,11 +23,15 @@ const server = http.createServer((req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024 });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024, perMessageDeflate: false });
 const rooms = new Map(); // 방 이름 -> Map(접속 id -> { ws, p: presence })
 let seq = 0;
 
-const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
+const FAKE_LAG = Number(process.env.FAKE_LAG || 0); // 테스트용 인위적 지연(ms). 실제 운영에서는 쓰지 마세요.
+const send = (ws, msg) => {
+  const go = () => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
+  if (FAKE_LAG) setTimeout(go, FAKE_LAG); else go();
+};
 const members = (name) => { if (!rooms.has(name)) rooms.set(name, new Map()); return rooms.get(name); };
 
 function join(c, name) {
@@ -46,23 +50,25 @@ function leave(c, name) {
   if (!m.size && name !== '') rooms.delete(name);
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  try { req.socket.setNoDelay(true); } catch {}
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
-  const c = { id: (++seq).toString(36) + Math.random().toString(36).slice(2, 8), ws, rooms: new Set(), tokens: 80, last: Date.now() };
+  const c = { id: (++seq).toString(36) + Math.random().toString(36).slice(2, 8), ws, rooms: new Set(), tokens: 160, last: Date.now() };
   send(ws, { t: 'hello', id: c.id });
   join(c, ''); // 로비
 
   ws.on('message', (raw) => {
-    // 초당 약 60개까지만 받는다 (위치 갱신은 초당 30번 정도)
+    // 초당 약 120개까지만 받는다 (위치 갱신은 초당 60번 정도)
     const now = Date.now();
-    c.tokens = Math.min(80, c.tokens + (now - c.last) * 0.06);
+    c.tokens = Math.min(160, c.tokens + (now - c.last) * 0.12);
     c.last = now;
     if (c.tokens < 1) return;
     c.tokens--;
 
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+    if (m && m.t === 'ping' && typeof m.c === 'number') { send(ws, { t: 'pong', c: m.c }); return; }
     if (!m || typeof m.room !== 'string') return;
     const name = m.room;
 
