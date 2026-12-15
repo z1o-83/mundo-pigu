@@ -246,7 +246,7 @@ function throwAt(wx,wy,now){
  if(state!=='play'||side==='s'||now<me.cd||!inPit(me.x,me.y))return;
  const dx=wx-me.x,dy=wy-me.y,d=Math.hypot(dx,dy);if(d<2)return;
  myCl.push({i:rid(),x0:me.x,y0:me.y,dx:dx/d,dy:dy/d,start:now});
- me.cd=now+cdOf(me);me.f=Math.atan2(dy,dx);me.fl=now+350;
+ me.cd=now+cdOf(me);me.f=Math.atan2(dy,dx);me.fl=now+350;push(now,true);
 }
 function throwScreen(p){throwAt(mir()?W-p.x:p.x,p.y,performance.now())}
 function moveScreen(p){const[x,y]=clampPos(mir()?W-p.x:p.x,p.y,mySide());me.tx=x;me.ty=y}
@@ -257,7 +257,7 @@ function flash(now){
  if(!dx&&!dy||Math.hypot(dx,dy)<4){if(me.vx||me.vy){dx=me.vx;dy=me.vy}else{dx=Math.cos(me.f);dy=Math.sin(me.f)}}
  const d=Math.hypot(dx,dy)||1,l=Math.min(FD,d);
  flashFx(me.x,me.y,now);[me.x,me.y]=clampPos(me.x+dx/d*l,me.y+dy/d*l,mySide());flashFx(me.x,me.y,now);
- me.tx=null;me.fcd=now+FCD;me.fc++;
+ me.tx=null;me.fcd=now+FCD;me.fc++;push(now,true);
 }
 function ghost(now){if(state!=='play'||side==='s'||now<me.gcd)return;me.gh=now+GT;me.gcd=now+GCD}
 function startSetup(now){const ru=curRule();setupFrom=ru&&ru.f?72:55;setupStart=now;spawn();setState('setup')}
@@ -312,7 +312,9 @@ function ingest(o,p,now){
  const P=p.presence||{};
  if(!o||o.peer!==p.peer)o={peer:p.peer,sx:num(P.x,PX),sy:num(P.y,PY),cl:new Map(),hp:HP,h:[],hurt:-1e9,fc:null};
  const php=o.hp;
- o.n=String(P.n||'상대').slice(0,12);o.x=num(P.x,o.sx);o.y=num(P.y,o.sy);o.f=num(P.f,0);
+ o.lat=Math.min(300,Math.max(0,((room&&room.rtt?room.rtt():0)+Math.min(600,Math.max(0,num(P.pg,0))))/2));
+ o.n=String(P.n||'상대').slice(0,12);o.vx=Math.max(-500,Math.min(500,num(P.vx,0)));o.vy=Math.max(-500,Math.min(500,num(P.vy,0)));
+ {const rx=num(P.x,o.sx),ry=num(P.y,o.sy);[o.x,o.y]=clampPos(rx+o.vx*o.lat/1000,ry+o.vy*o.lat/1000,rx>PX?'b':'a')}o.f=num(P.f,0);
  o.mh=Math.min(8,Math.max(1,num(P.mh,HP)));o.hp=Math.min(o.mh,num(P.hp,o.mh));o.g=num(P.g,-1);o.r=num(P.r,0);o.rd=!!P.rd;o.sl=!!P.sl;o.kn=!P.cd;o.gh=!!P.gh;
  o.items=Array.isArray(P.it)?P.it.filter(k=>typeof k==='string'&&ITEMS[k]).slice(0,4):[];
  o.ru=P.ru&&typeof P.ru.k==='string'&&RULES[P.ru.k]?{k:P.ru.k,f:!!P.ru.f}:null;
@@ -322,7 +324,7 @@ function ingest(o,p,now){
  if(Array.isArray(P.cl))for(const c of P.cl.slice(0,8)){
   if(!c||typeof c.i!=='string'||o.cl.has(c.i)||dead.has(c.i))continue;
   const dx=num(c.dx,0),dy=num(c.dy,0);if(Math.abs(Math.hypot(dx,dy)-1)>.05)continue;
-  o.cl.set(c.i,{i:c.i,x0:num(c.x,0),y0:num(c.y,0),dx,dy,start:now-Math.min(800,Math.max(0,num(c.a,0)))});
+  o.cl.set(c.i,{i:c.i,x0:num(c.x,0),y0:num(c.y,0),dx,dy,start:now-Math.min(800,Math.max(0,num(c.a,0)))-o.lat});
  }
  return o;
 }
@@ -345,13 +347,14 @@ function sync(now){
  for(const id of opp.h){const k=myCl.findIndex(c=>c.i===id);if(k>=0){myCl.splice(k,1);boom(opp.x,opp.y,COL.op,now)}}
 }
 function push(now,force){
- if(!game||(!force&&now-lastPush<33))return;lastPush=now;
+ if(!game||(!force&&now-lastPush<15))return;lastPush=now;
  const r4=v=>Math.round(v*1e4)/1e4,ru=side==='a'?myRule:curRule();
  game.presence({t:me.t,ho:me.ho,n:nick||'플레이어',r:me.r,rd:me.rd,st:state,g:me.g,hp:me.hp,mh:maxHp(me),
   ru:ru?{k:ru.k,f:ru.f}:null,it:me.items,fc:me.fc,gh:now<me.gh?1:0,
-  x:Math.round(me.x),y:Math.round(me.y),f:Math.round(me.f*100)/100,sl:now<me.slow?1:0,cd:now<me.cd?1:0,
+  x:Math.round(me.x),y:Math.round(me.y),vx:Math.round(me.vx),vy:Math.round(me.vy),pg:Math.round(room&&room.rtt?room.rtt():0),f:Math.round(me.f*100)/100,sl:now<me.slow?1:0,cd:now<me.cd?1:0,
   cl:myCl.map(c=>({i:c.i,x:Math.round(c.x0),y:Math.round(c.y0),dx:r4(c.dx),dy:r4(c.dy),a:Math.round(now-c.start)})),
   h:myHits.slice(-12)}).catch(()=>{});
+ if(force&&game.flush)game.flush();
 }
 
 /* ---------- bot ---------- */
@@ -405,7 +408,7 @@ function update(now,dt){
   }
  }
  for(const s of spec)if(s)for(const [id,c] of s.cl)if(trav(c,now)>RANGE){s.cl.delete(id);dead.add(id)}
- if(mode==='online'){const k=Math.min(1,dt*14);for(const o of[opp,spec[0],spec[1]])if(o){o.sx+=(o.x-o.sx)*k;o.sy+=(o.y-o.sy)*k}}
+ if(mode==='online'){const k=Math.min(1,dt*22);for(const o of[opp,spec[0],spec[1]])if(o){if(Math.hypot(o.x-o.sx,o.y-o.sy)>120){o.sx=o.x;o.sy=o.y}else{o.sx+=(o.x-o.sx)*k;o.sy+=(o.y-o.sy)*k}}}
  if(state==='ready'&&opp&&curRule()&&me.rd&&opp.rd&&opp.r===me.r)startSetup(now);
  if(state==='setup'&&clock(now)>=75)startPlay(now);
  if(state==='play'){if(me.hp<=0)end(false);else if(opp&&opp.g===me.r&&opp.hp<=0)end(true)}
@@ -520,7 +523,7 @@ function hud(now){
  const pl=pips(L?L.hp:HP,L?L.mh||HP:HP),pr=pips(Rt?Rt.hp:HP,Rt?Rt.mh||HP:HP);
  if(cache.pl!==pl){cache.pl=pl;$('pL').innerHTML=pl}if(cache.pr!==pr){cache.pr=pr;$('pR').innerHTML=pr}
  st('sc',side==='s'?'관전':wins[0]+' : '+wins[1]);
- const c=clock(now);st('clk',c==null?'':fmt(c));
+ const c=clock(now),pg=room&&room.rtt?Math.round(room.rtt()):0;st('clk',(c==null?'':fmt(c))+(mode==='online'&&pg?(c==null?'':' · ')+'핑 '+pg+'ms':''));
  const p=side==='s'||state!=='play'?1:Math.max(0,Math.min(1,1-(me.cd-now)/cdOf(me)));
  const w=Math.round(p*100)+'%';if(cache.w!==w){cache.w=w;$('cdf').style.width=w}
  if(state==='setup'){
@@ -599,20 +602,24 @@ function makeNet(){
  function changed(n){const r=R(n);r.snap=null;for(const f of r.subs)try{f({peers:snapshot(n)})}catch(e){}}
  function flush(){timer=null;for(const n of pend)if(rooms.has(n))send({t:'pres',room:n,data:R(n).mine});pend.clear()}
  function presence(n,patch){const r=R(n);r.mine=Object.assign({},r.mine);for(const k in patch){if(patch[k]===null)delete r.mine[k];else r.mine[k]=patch[k]}
-  r.snap=null;pend.add(n);if(!timer)timer=setTimeout(flush,33);return Promise.resolve()}
+  r.snap=null;pend.add(n);if(!timer)timer=setTimeout(flush,16);return Promise.resolve()}
+ let rtt=0;
+ setInterval(()=>send({t:'ping',room:'',c:performance.now()}),2000);
  function setConn(v){conn=v;connSubs.forEach(f=>{try{f(v)}catch(e){}})}
  function connect(){
   try{ws=new WebSocket(proto+'://'+location.host+'/ws')}catch(e){setTimeout(connect,3000);return}
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}if(!m)return;
    if(m.t==='hello'&&typeof m.id==='string'){myId=m.id;for(const [n,r] of rooms){r.peers.clear();if(n!=='')send({t:'join',room:n});send({t:'pres',room:n,data:r.mine});changed(n)}setConn(true)}
    else if(m.t==='p'&&typeof m.room==='string'&&rooms.has(m.room)){R(m.room).peers.set(String(m.peer),m.data&&typeof m.data==='object'?m.data:{});changed(m.room)}
+   else if(m.t==='pong'&&typeof m.c==='number'){const s=performance.now()-m.c;if(s>=0&&s<5000)rtt=rtt?rtt*.7+s*.3:s}
    else if(m.t==='left'&&rooms.has(m.room)){R(m.room).peers.delete(String(m.peer));changed(m.room)}};
   ws.onclose=()=>{setConn(false);for(const [n,r] of rooms){r.peers.clear();changed(n)}setTimeout(connect,1500)};
  }
- const api=n=>({name:n,presence:p=>presence(n,p),peers:()=>snapshot(n),connected:()=>conn,
+ const api=n=>({name:n,presence:p=>presence(n,p),flush:()=>{if(timer){clearTimeout(timer);}flush()},peers:()=>snapshot(n),connected:()=>conn,
   onPeers:f=>{R(n).subs.add(f);return()=>R(n).subs.delete(f)},
   leave:()=>{send({t:'leave',room:n});rooms.delete(n);return Promise.resolve()}});
  R('');const lobby=api('');
+ lobby.rtt=()=>rtt;
  lobby.onConnection=f=>{connSubs.add(f);setTimeout(()=>f(conn));return()=>connSubs.delete(f)};
  lobby.join=n=>new Promise((res,rej)=>{if(!/^[a-z0-9][a-z0-9_.-]{0,47}$/.test(n))return rej({code:'invalid_argument'});
   if(!conn)return rej({code:'upstream_error'});R(n);send({t:'join',room:n});res(api(n))});
